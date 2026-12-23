@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Glove · Камера + ИИ</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--text:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;--accent:#2f6fde;--ok:#1f9d55;--warn:#e08a00;--bad:#d64545;--chip:#eef0f3}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ededeb;--muted:#a3a39e;--line:#2e2e2c;--chip:#2a2a2a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px}
+h1{font-size:24px;margin:0 auto 0 0;font-weight:600}
+.pill{font-size:13px;padding:4px 12px;border-radius:999px;background:var(--chip);color:var(--muted)}
+.pill.on{background:rgba(31,157,85,.15);color:var(--ok)}
+.pill.off{background:rgba(214,69,69,.13);color:var(--bad)}
+.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h2{font-size:16px;margin:0 0 12px;font-weight:600}
+.cam{position:relative;width:100%;aspect-ratio:4/3;background:#111;border-radius:12px;overflow:hidden}
+.cam video,.cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.cam .msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#ddd;text-align:center;padding:20px}
+button{font:inherit;font-size:15px;padding:8px 16px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.fingers{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:12px}
+.f{background:var(--chip);border-radius:10px;padding:8px;text-align:center;font-size:13px;color:var(--muted);transition:background .15s}
+.f b{display:block;font-size:20px;color:var(--text)}
+.f.bent{background:rgba(224,138,0,.18)}
+.f.bent b{color:var(--warn)}
+.lcd{border:6px solid #2b2b2b;border-radius:12px;padding:12px 16px;background:#5d9bf0;transition:background .2s;margin-bottom:12px}
+.lcd div{font-family:ui-monospace,Consolas,monospace;font-size:22px;letter-spacing:2px;white-space:pre;color:#122008;line-height:1.45}
+.big{font-size:34px;font-weight:700;margin:4px 0 0}
+.muted{color:var(--muted);font-size:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+label{font-size:14px;color:var(--muted)}
+input[type=text],select{font:inherit;font-size:14px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);min-width:0}
+.words{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center;font-size:13px}
+.manual{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.manual button{font-size:13px;padding:6px 8px}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Smart Glove · Камера + ИИ</h1>
+  <span class="pill" id="pServer">Сервер: …</span>
+  <span class="pill" id="pEsp">ESP32 Wi-Fi: …</span>
+  <span class="pill" id="pUsb">USB: не подключён</span>
+</header>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>Камера</h2>
+      <div class="cam">
+        <video id="video" playsinline muted></video>
+        <canvas id="canvas"></canvas>
+        <div class="msg" id="camMsg">
+          <div>Нейросеть смотрит на руку и понимает, какие пальцы согнуты</div>
+          <button class="primary" id="btnCam">Включить камеру</button>
+          <div class="muted" id="camNote" style="color:#bbb"></div>
+        </div>
+      </div>
+      <div class="fingers" id="fingers"></div>
+      <div class="row" style="margin-top:12px">
+        <label for="thr">Порог сгиба:</label>
+        <input type="range" id="thr" min="30" max="120" step="5" value="60" style="flex:1">
+        <b id="thrV">60°</b>
+      </div>
+      <div class="row">
+        <label for="thrT">Порог большого пальца:</label>
+        <input type="range" id="thrT" min="15" max="90" step="5" value="40" style="flex:1">
+        <b id="thrTV">40°</b>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="useThumb" checked> Учитывать большой палец</label>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:18px">
+    <div class="card">
+      <h2>Дисплей ESP32</h2>
+      <div class="lcd" id="lcd"><div id="l1">Gesture AI    ON</div><div id="l2">Show your hand  </div></div>
+      <div class="big" id="word">—</div>
+      <div class="muted" id="wordNote">Покажи руку в камеру</div>
+      <div class="row">
+        <label><input type="checkbox" id="tts" checked> Озвучивать слово</label>
+        <select id="lang" aria-label="Язык голоса">
+          <option value="en-US">English</option>
+          <option value="ru-RU">Русский</option>
+          <option value="kk-KZ">Қазақша</option>
+          <option value="tr-TR">Türkçe</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Слова для жестов (31 комбинация)</h2>
+      <div class="row">
+        <span class="muted">Готовые наборы:</span>
+        <button data-p="en">English</button><button data-p="ru">Русский</button><button data-p="kz">Қазақша</button>
+      </div>
+      <div class="words" id="words">
+        <span class="muted">Какие пальцы согнуты</span><span class="muted">На экране (латиница)</span><span class="muted">Голос</span>
+      </div>
+      <div class="err" id="wErr" aria-live="polite"></div>
+    </div>
+
+    <div class="card">
+      <h2>Запасной пульт</h2>
+      <div class="muted" style="margin-bottom:8px">Если камера не работает, отправь слово на дисплей кнопкой. Пустое слово = комбинация выключена.</div>
+      <div class="manual" id="manual"></div>
+    </div>
+
+    <div class="card">
+      <h2>Подключение по USB (без Wi-Fi)</h2>
+      <div class="muted" style="margin-bottom:8px">ESP32 подключена к ноутбуку кабелем? Нажми кнопку и выбери порт (COM3). Serial Monitor в Arduino IDE должен быть закрыт.</div>
+      <div class="row"><button class="primary" id="btnUsb">Подключить по USB</button></div>
+      <div class="err" id="usbErr" aria-live="polite"></div>
+    </div>
+
+    <div class="card">
+      <h2>Подключение через интернет</h2>
+      <div class="row">
+        <label for="gid">ID устройства</label>
+        <input type="text" id="gid" style="flex:1">
+        <button id="btnConn">Подключить</button>
+      </div>
+      <div class="muted">ID должен совпадать с <code>GLOVE_ID</code> в программе ESP32</div>
+    </div>
+  </div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.14.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const DEF_ID = 'sg-alim-7342';
+// пальцы: 0 указательный, 1 средний, 2 безымянный, 3 мизинец, 4 большой
+const FN = ['указательный', 'средний', 'безымянный', 'мизинец', 'большой'];
+const NUM = ['1', '2', '3', '4', 'Б'];
+// маска: указательный = 1, средний = 2, безымянный = 4, мизинец = 8, большой = 16
+const COMBOS = [1, 2, 4, 8, 16,  3, 5, 9, 6, 10, 12, 17, 18, 20, 24,  7, 11, 13, 14, 19, 21, 25, 22, 26, 28,  15, 23, 27, 29, 30,  31];
+const GROUPS = { 1: 'Один палец', 3: 'Два пальца', 7: 'Три пальца', 15: 'Четыре пальца', 31: 'Все 5 пальцев' };
+function fingersOf(m) { return [4, 0, 1, 2, 3].filter(i => m & (1 << i)); }
+function comboName(m) {
+  if (m === 31) return 'Все 5 пальцев (кулак)';
+  if (m === 15) return '1 + 2 + 3 + 4 · все, кроме большого';
+  return fingersOf(m).map(i => NUM[i]).join(' + ') + ' · ' + fingersOf(m).map(i => FN[i]).join(' + ');
+}
+const D = {
+  1: ['Hello', 'Privet', 'Привет', 'Salem', 'Сәлем'],
+  2: ['Help', 'Pomogite', 'Помогите', 'Komektesiniz', 'Көмектесіңіз'],
+  4: ['Turn around', 'Povernis', 'Повернись', 'Artqa buryl', 'Артқа бұрыл'],
+  8: ['Bye', 'Poka', 'Пока', 'Sau bol', 'Сау бол'],
+  16: ['OK', 'Okey', 'Окей', 'Jaraidy', 'Жарайды'],
+  3: ['Thank you', 'Spasibo', 'Спасибо', 'Rahmet', 'Рахмет'],
+  5: ['Yes', 'Da', 'Да', 'Ia', 'Иә'],
+  9: ['No', 'Net', 'Нет', 'Joq', 'Жоқ'],
+  6: ['Water', 'Voda', 'Вода', 'Su', 'Су'],
+  10: ['Food', 'Eda', 'Еда', 'Tamaq', 'Тамақ'],
+  12: ['Good', 'Horosho', 'Хорошо', 'Jaqsy', 'Жақсы'],
+  17: ['Good morning', 'Dobroe utro', 'Доброе утро', 'Qayyrly tan', 'Қайырлы таң'],
+  18: ['Good night', 'Spokoynoy nochi', 'Спокойной ночи', 'Qayyrly tun', 'Қайырлы түн'],
+  20: ['How are you?', 'Kak dela?', 'Как дела?', 'Qalaisyn?', 'Қалайсың?'],
+  24: ['Call me', 'Pozvoni mne', 'Позвони мне', 'Qongyrau shal', 'Қоңырау шал'],
+  7: ['Call a doctor', 'Vrach!', 'Позовите врача', 'Dariger!', 'Дәрігер шақырыңыз'],
+  11: ['I love you', 'Lyublyu tebya', 'Я тебя люблю', 'Jaqsy koremin', 'Сені жақсы көремін'],
+  13: ['Wait', 'Podozhdi', 'Подожди', 'Kute tur', 'Күте тұр'],
+  14: ['Sorry', 'Izvini', 'Извини', 'Keshir', 'Кешір'],
+  19: ['Please', 'Pozhaluysta', 'Пожалуйста', 'Otinemin', 'Өтінемін'],
+  21: ['Hungry', 'Ya goloden', 'Я голоден', 'Qarnym ash', 'Қарным аш'],
+  25: ['Tired', 'Ya ustal', 'Я устал', 'Sharshadym', 'Шаршадым'],
+  22: ['Come here', 'Idi syuda', 'Иди сюда', 'Beri kel', 'Бері кел'],
+  26: ['Stop', 'Stop', 'Стоп', 'Toqta', 'Тоқта'],
+  28: ['Pain', 'Bolno', 'Больно', 'Auyrady', 'Ауырады'],
+  15: ['Like!', 'Klass!', 'Класс!', 'Keremet!', 'Керемет!'],
+  23: ['Home', 'Domoy', 'Домой', 'Uige', 'Үйге'],
+  27: ['Toilet', 'Tualet', 'Туалет', 'Daretkhana', 'Дәретхана'],
+  29: ['Music', 'Muzyka', 'Музыка', 'Muzyka', 'Музыка'],
+  30: ['See you', 'Do vstrechi', 'До встречи', 'Kezdeskenshe', 'Кездескенше'],
+  31: ['Go away', 'Uhodi', 'Уходи', 'Ketiniz', 'Кетіңіз']
+};
+const mk = (lang, wi, si) => ({ lang, words: Object.fromEntries(COMBOS.map(m => [m, D[m][wi]])), speech: Object.fromEntries(COMBOS.map(m => [m, D[m][si]])) });
+const PRESETS = { en: mk('en-US', 0, 0), ru: mk('ru-RU', 1, 2), kz: mk('kk-KZ', 3, 4) };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('sgc.' + k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('sgc.' + k, v); } catch (e) {} }
+};
+
+/* ---------- words ---------- */
+const wbox = $('words');
+COMBOS.forEach(m => {
+  if (GROUPS[m]) wbox.insertAdjacentHTML('beforeend', `<b style="grid-column:1/-1;margin-top:8px;font-size:13px">${GROUPS[m]}</b>`);
+  const n = comboName(m);
+  wbox.insertAdjacentHTML('beforeend',
+    `<span>${n}</span><input type="text" id="w${m}" maxlength="16" aria-label="${n}: текст на экране" aria-describedby="wErr"><input type="text" id="s${m}" maxlength="40" aria-label="${n}: голос">`);
+});
+function fill(p) { COMBOS.forEach(m => { $('w' + m).value = p.words[m]; $('s' + m).value = p.speech[m]; }); saveWords(); }
+function wordOf(m) { return $('w' + m) ? $('w' + m).value.trim() : ''; }
+function speechOf(m) { return ($('s' + m) && $('s' + m).value.trim()) || wordOf(m); }
+function saveWords() {
+  const bad = COMBOS.some(m => /[^\x20-\x7E]/.test($('w' + m).value));
+  $('wErr').textContent = bad ? 'Дисплей понимает только латиницу: русские буквы на экране не покажутся' : '';
+  const w = {}, sp = {};
+  COMBOS.forEach(m => { w[m] = $('w' + m).value; sp[m] = $('s' + m).value; });
+  store.set('words31', JSON.stringify(w)); store.set('speech31', JSON.stringify(sp));
+  renderManual();
+}
+try {
+  const w = JSON.parse(store.get('words31', 'null')), sp = JSON.parse(store.get('speech31', 'null'));
+  if (w && sp) COMBOS.forEach(m => { $('w' + m).value = w[m] ?? ''; $('s' + m).value = sp[m] ?? ''; });
+  else fill(PRESETS.en);
+} catch (e) { fill(PRESETS.en); }
+COMBOS.forEach(m => { $('w' + m).addEventListener('input', saveWords); $('s' + m).addEventListener('input', saveWords); });
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+  const p = PRESETS[b.dataset.p]; fill(p); $('lang').value = p.lang; store.set('lang', p.lang);
+});
+$('lang').value = store.get('lang', 'en-US');
+$('lang').onchange = () => store.set('lang', $('lang').value);
+$('tts').checked = store.get('tts', '1') === '1';
+$('tts').onchange = () => store.set('tts', $('tts').checked ? '1' : '0');
+
+/* ---------- speech ---------- */
+function speak(text) {
+  if (!$('tts').checked || !('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  let lang = $('lang').value;
+  const vs = speechSynthesis.getVoices();
+  if (lang === 'kk-KZ' && !vs.some(v => v.lang.toLowerCase().startsWith('kk'))) lang = 'ru-RU';
+  u.lang = lang;
+  const v = vs.find(v => v.lang.toLowerCase() === lang.toLowerCase()) || vs.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+
+/* ---------- display ---------- */
+// code: 1..15 = маска согнутых пальцев, -3 = все пальцы прямые, -2 = руки не видно
+const COLORS = { word: '#6fd16f', all: '#f5a04a', bad: '#f07a7a', idle: '#5d9bf0' };
+const pad = s => (s + '                ').slice(0, 16);
+let lastSent = null;
+function output(code) {
+  let g, text, note;
+  if (code > 0) {
+    const w = wordOf(code);
+    if (w) { g = code === 31 ? 4 : 0; text = w; note = 'Жест: ' + comboName(code); }
+    else { g = -1; text = 'Unknown'; note = 'Для комбинации ' + comboName(code) + ' нет слова'; }
+  } else if (code === -3) { g = -2; text = 'No Signal'; note = 'Пальцы прямые'; }
+  else { g = -2; text = 'Show your hand'; note = 'Покажи руку в камеру'; }
+  $('l2').textContent = pad(text.replace(/[^\x20-\x7E]/g, ''));
+  $('lcd').style.background = g === 4 ? COLORS.all : g >= 0 ? COLORS.word : g === -1 ? COLORS.bad : COLORS.idle;
+  $('word').textContent = text;
+  $('wordNote').textContent = note;
+  const key = g + '|' + text;
+  if (key !== lastSent) {
+    lastSent = key;
+    if (client && client.connected) client.publish(base + '/show', key, { qos: 0 });
+    usbSend(key);
+    if (g >= 0) speak(speechOf(code));
+  }
+}
+
+/* ---------- manual remote ---------- */
+function renderManual() {
+  $('manual').innerHTML = COMBOS.filter(m => wordOf(m)).map(m => `<button data-c="${m}" title="${comboName(m)}">${wordOf(m).replace(/[<>&"]/g, '')}</button>`).join('') + '<button data-c="-2">Очистить</button>';
+  $('manual').querySelectorAll('button').forEach(b => b.onclick = () => { lastSent = null; output(+b.dataset.c); });
+}
+renderManual();
+
+/* ---------- USB (Web Serial) ---------- */
+let usbWriter = null, usbPort = null;
+function usbSend(line) {
+  if (!usbWriter) return;
+  usbWriter.write(line + '\n').catch(() => usbLost());
+}
+function usbLost() {
+  usbWriter = null; usbPort = null;
+  setPill('pUsb', 'off', 'USB: отключён');
+}
+async function connectUsb() {
+  $('usbErr').textContent = '';
+  if (!('serial' in navigator)) { $('usbErr').textContent = 'Этот браузер не умеет работать с USB. Открой сайт в Google Chrome или Edge.'; return; }
+  try {
+    usbPort = await navigator.serial.requestPort();
+    await usbPort.open({ baudRate: 115200 });
+    try { await usbPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) {}
+    usbPort.readable.pipeTo(new WritableStream()).catch(() => {});
+    const enc = new TextEncoderStream();
+    enc.readable.pipeTo(usbPort.writable).catch(() => usbLost());
+    usbWriter = enc.writable.getWriter();
+    setPill('pUsb', '', 'USB: запуск…');
+    await new Promise(r => setTimeout(r, 1500));
+    await usbWriter.write('hello\n');
+    setPill('pUsb', 'on', 'USB: подключён');
+    lastSent = null;
+  } catch (e) {
+    usbWriter = null;
+    if (e && e.name === 'NotFoundError') return;
+    $('usbErr').textContent = (e && e.name === 'InvalidStateError') || /open/i.test(e && e.message || '')
+      ? 'Порт занят. Закрой Serial Monitor в Arduino IDE и нажми ещё раз.'
+      : 'Ошибка: ' + (e && e.message ? e.message : e);
+    setPill('pUsb', 'off', 'USB: ошибка');
+  }
+}
+if ('serial' in navigator) navigator.serial.addEventListener('disconnect', e => { if (e.target === usbPort) usbLost(); });
+
+/* ---------- MQTT ---------- */
+let client = null, base = '';
+function setPill(id, cls, text) { const p = $(id); p.className = 'pill ' + cls; p.textContent = text; }
+function connect() {
+  const id = ($('gid').value.trim() || DEF_ID).replace(/[^A-Za-z0-9_-]/g, '');
+  $('gid').value = id; store.set('id', id);
+  base = 'smartglove/' + id;
+  if (client) { try { client.end(true); } catch (e) {} }
+  if (!window.mqtt) { setPill('pServer', 'off', 'Сервер: нет библиотеки'); return; }
+  setPill('pServer', '', 'Сервер: подключение…'); setPill('pEsp', '', 'ESP32 Wi-Fi: …');
+  client = mqtt.connect(BROKER, { clientId: 'sgcam-web-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 10000, clean: true });
+  client.on('connect', () => { setPill('pServer', 'on', 'Сервер: подключён'); client.subscribe(base + '/status'); lastSent = null; });
+  client.on('close', () => setPill('pServer', 'off', 'Сервер: нет связи'));
+  client.on('error', () => setPill('pServer', 'off', 'Сервер: ошибка'));
+  client.on('message', (t, m) => {
+    if (t === base + '/status') { const on = m.toString() === 'online'; setPill('pEsp', on ? 'on' : 'off', on ? 'ESP32 Wi-Fi: онлайн' : 'ESP32 Wi-Fi: офлайн'); }
+  });
+}
+$('gid').value = store.get('id', DEF_ID);
+$('btnConn').onclick = connect;
+$('btnUsb').onclick = connectUsb;
+connect();
+
+/* ---------- fingers UI ---------- */
+const SHORT = ['Указат.', 'Средний', 'Безым.', 'Мизинец', 'Большой'];
+$('fingers').innerHTML = [4, 0, 1, 2, 3].map(i => `<div class="f" id="f${i}">${SHORT[i]}<b id="a${i}">—</b></div>`).join('');
+let THRT = +store.get('thrT', '40');
+$('thrT').value = THRT; $('thrTV').textContent = THRT + '°';
+$('thrT').oninput = () => { THRT = +$('thrT').value; $('thrTV').textContent = THRT + '°'; store.set('thrT', THRT); };
+$('useThumb').checked = store.get('useThumb', '1') === '1';
+$('useThumb').onchange = () => store.set('useThumb', $('useThumb').checked ? '1' : '0');
+let THR = +store.get('thr', '60');
+$('thr').value = THR; $('thrV').textContent = THR + '°';
+$('thr').oninput = () => { THR = +$('thr').value; $('thrV').textContent = THR + '°'; store.set('thr', THR); };
+</script>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver, DrawingUtils } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const FINGERS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20], [1, 2, 3, 4]];
+let landmarker = null, running = false, lastT = -1;
+let candidate = null, candSince = 0, stable = null;
+
+function sub(a, b) { return [a.x - b.x, a.y - b.y, a.z - b.z]; }
+function angle(u, v) {
+  const d = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const n = Math.hypot(...u) * Math.hypot(...v);
+  return n ? Math.acos(Math.max(-1, Math.min(1, d / n))) * 180 / Math.PI : 0;
+}
+// Угол сгиба пальца: между первой фалангой (MCP->PIP) и последней (DIP->TIP)
+function curl(lm, f) { return angle(sub(lm[f[1]], lm[f[0]]), sub(lm[f[3]], lm[f[2]])); }
+
+async function load() {
+  const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const opts = d => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: d }, runningMode: 'VIDEO', numHands: 1 });
+  try { landmarker = await HandLandmarker.createFromOptions(vision, opts('GPU')); }
+  catch (e) { landmarker = await HandLandmarker.createFromOptions(vision, opts('CPU')); }
+}
+
+async function startCam() {
+  const note = $('camNote');
+  $('btnCam').disabled = true;
+  try {
+    note.textContent = 'Загружаю нейросеть…';
+    if (!landmarker) await load();
+    note.textContent = 'Включаю камеру…';
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    $('camMsg').style.display = 'none';
+    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+    running = true;
+    requestAnimationFrame(loop);
+  } catch (e) {
+    $('btnCam').disabled = false;
+    note.textContent = (e && e.name === 'NotAllowedError') ? 'Разреши доступ к камере в браузере и нажми ещё раз' : 'Ошибка: ' + (e && e.message ? e.message : e);
+  }
+}
+$('btnCam').onclick = startCam;
+
+function loop() {
+  if (!running) return;
+  if (video.currentTime !== lastT) {
+    lastT = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let g = -2;
+    if (res.landmarks && res.landmarks.length) {
+      const lm = res.landmarks[0];
+      const world = (res.worldLandmarks && res.worldLandmarks[0]) || lm;
+      const du = new DrawingUtils(ctx);
+      du.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color: '#ffffff', lineWidth: 3 });
+      du.drawLandmarks(lm, { color: '#2f6fde', lineWidth: 1, radius: 4 });
+      const bent = FINGERS.map((f, i) => {
+        const a = Math.round(curl(world, f));
+        const thumb = i === 4;
+        const b = thumb ? (window.USE_THUMB() && a >= window.THRT_GET()) : a >= window.THR_GET();
+        document.getElementById('a' + i).textContent = a + '°';
+        document.getElementById('f' + i).classList.toggle('bent', b);
+        if (b) { ctx.fillStyle = '#e08a00'; ctx.beginPath(); ctx.arc(lm[f[3]].x * canvas.width, lm[f[3]].y * canvas.height, 10, 0, 7); ctx.fill(); }
+        return b;
+      });
+      let mask = bent.reduce((m, b, i) => m | (b ? 1 << i : 0), 0);
+      if (!window.USE_THUMB() && mask === 15) mask = 31;   // без большого пальца: 4 пальца = кулак
+      g = mask === 0 ? -3 : mask;
+    } else {
+      for (let i = 0; i < 5; i++) { document.getElementById('a' + i).textContent = '—'; document.getElementById('f' + i).classList.remove('bent'); }
+    }
+    // жест должен продержаться 300 мс, чтобы не мигало
+    const now = performance.now();
+    if (g !== candidate) { candidate = g; candSince = now; }
+    if (now - candSince >= 300 && g !== stable) { stable = g; window.output(g); }
+  }
+  requestAnimationFrame(loop);
+}
+</script>
+<script>
+window.THR_GET = () => THR;
+window.THRT_GET = () => THRT;
+window.USE_THUMB = () => $('useThumb').checked;
+window.output = output;
+</script>
+</body>
+</html>
